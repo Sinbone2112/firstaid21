@@ -27,7 +27,20 @@ class AccidentController extends Controller
             // Prepare the image for Gemini API (base64 encoded)
             $imageData = $this->encodeImageForGemini($imagePath);
 
-            // Call Gemini API
+            // Validate that the image is actually an accident/medical image
+            $isValidImage = $this->validateAccidentImage($imageData['base64'], $imageData['mime_type']);
+            
+            if (!$isValidImage) {
+                // Delete the stored image if validation fails
+                Storage::disk('public')->delete($imagePath);
+                
+                return response()->json([
+                    'success' => false,
+                    'message' => 'The uploaded image does not appear to be an accident or medical situation. Please upload an image showing an injury, wound, or medical condition.',
+                ], 422);
+            }
+
+            // Call Gemini API for first-aid analysis
             $geminiResponse = $this->callGeminiAPI(
                 $imageData['base64'],
                 $imageData['mime_type'],
@@ -104,6 +117,113 @@ class AccidentController extends Controller
             'base64' => base64_encode($imageData),
             'mime_type' => $mimeType,
         ];
+    }
+
+    /**
+     * Validate that the uploaded image is actually an accident/medical image.
+     *
+     * @param string $imageBase64
+     * @param string $mimeType
+     * @return bool
+     */
+    private function validateAccidentImage(string $imageBase64, string $mimeType): bool
+    {
+        try {
+            $apiKey = config('services.gemini.api_key');
+            $baseUrl = config('services.gemini.api_base_url');
+            $model = config('services.gemini.model');
+            $apiVersion = config('services.gemini.api_version');
+
+            if (!$apiKey) {
+                // If API key is not configured, skip validation (allow the image)
+                return true;
+            }
+
+            $apiUrl = "{$baseUrl}/{$apiVersion}/models/{$model}:generateContent";
+
+            $validationPrompt = "Analyze this image and determine if it shows a medical situation, accident, injury, wound, or health-related condition that requires first aid.
+
+Respond with ONLY a JSON object in this exact format:
+{
+    \"is_valid\": true or false,
+    \"reason\": \"brief explanation\"
+}
+
+Return false if the image shows:
+- Normal everyday scenes (landscapes, buildings, food, etc.)
+- Selfies or portraits without visible injuries
+- Text documents or screenshots
+- Animals or objects unrelated to human medical situations
+- Artwork or illustrations (unless showing medical conditions)
+
+Return true if the image shows:
+- Visible injuries, wounds, or burns
+- Medical conditions or symptoms
+- Accidents or trauma
+- Body parts with medical issues
+- Medical equipment or procedures";
+
+            $payload = [
+                'contents' => [
+                    [
+                        'parts' => [
+                            [
+                                'text' => $validationPrompt,
+                            ],
+                            [
+                                'inline_data' => [
+                                    'mime_type' => $mimeType,
+                                    'data' => $imageBase64,
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+                'generationConfig' => [
+                    'temperature' => 0.2,
+                    'maxOutputTokens' => 200,
+                ],
+            ];
+
+            $response = Http::withHeaders([
+                'Content-Type' => 'application/json',
+                'x-goog-api-key' => $apiKey,
+            ])->post($apiUrl, $payload);
+
+            if (!$response->successful()) {
+                // If validation API fails, log but allow the image (fail open)
+                Log::warning('Image validation API failed', [
+                    'status' => $response->status(),
+                    'body' => $response->body(),
+                ]);
+                return true;
+            }
+
+            $responseData = $response->json();
+            $textContent = $responseData['candidates'][0]['content']['parts'][0]['text'] ?? null;
+
+            if (!$textContent) {
+                return true; // Fail open if we can't parse response
+            }
+
+            // Remove markdown code blocks if present
+            $textContent = preg_replace('/```json\s*/', '', $textContent);
+            $textContent = preg_replace('/```\s*/', '', $textContent);
+            $textContent = trim($textContent);
+
+            $parsed = json_decode($textContent, true);
+
+            if (json_last_error() !== JSON_ERROR_NONE) {
+                return true; // Fail open if JSON parsing fails
+            }
+
+            return $parsed['is_valid'] ?? true; // Default to true if field is missing
+
+        } catch (\Exception $e) {
+            // Log error but allow the image (fail open)
+            Log::warning('Image validation error: ' . $e->getMessage());
+            return true;
+        }
     }
 
     /**
