@@ -4,14 +4,16 @@ namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Laravel\Sanctum\HasApiTokens;
 use Spatie\Permission\Traits\HasRoles;
 
 class User extends Authenticatable
 {
     /** @use HasFactory<\Database\Factories\UserFactory> */
-    use HasFactory, Notifiable, HasRoles;
+    use HasFactory, Notifiable, HasRoles, HasApiTokens;
 
     /**
      * The attributes that are mass assignable.
@@ -45,5 +47,30 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
         ];
+    }
+
+    public function accidentReports(): HasMany
+    {
+        return $this->hasMany(AccidentReport::class, 'reporter_id');
+    }
+
+    public function clinicalReviews(): HasMany
+    {
+        return $this->hasMany(ClinicalReview::class, 'healthcare_professional_id');
+    }
+
+    public function dispatchedEmergencies(): HasMany
+    {
+        return $this->hasMany(EmergencyDispatch::class, 'dispatched_by');
+    }
+
+    public function assignedEmergencies(): HasMany
+    {
+        return $this->hasMany(EmergencyDispatch::class, 'assigned_team_member_id');
+    }
+
+    public function notifications(): HasMany
+    {
+        return $this->hasMany(Notification::class);
     }
 }

@@ -52,8 +52,6 @@
 
     @stack('modals')
 
-    @livewireScripts
-
     @stack('scripts')
 
     <script src="{{ asset('dist/js/jquery.min.js') }}"></script>

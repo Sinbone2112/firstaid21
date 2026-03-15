@@ -3,64 +3,110 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\StoreAccidentRequest;
+use App\Models\AccidentReport;
+use App\Models\Notification;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\View\View;
 
 class AccidentController extends Controller
 {
     /**
-     * Store a new accident report and get first-aid recommendations from Gemini.
+     * Get first-aid guidance for an accident (without reporting it).
      *
-     * @param StoreAccidentRequest $request
+     * @param Request $request
      * @return JsonResponse
      */
-    public function store(StoreAccidentRequest $request): JsonResponse
+    public function getFirstAidGuidance(Request $request): JsonResponse
     {
         try {
-            // Store the uploaded image
-            $imagePath = $this->storeImage($request->file('photo'));
+            $validator = \Illuminate\Support\Facades\Validator::make($request->all(), [
+                'photo' => [
+                    'nullable',
+                    'image',
+                    'mimes:jpeg,jpg,png,webp',
+                    'max:10240', // 10MB max
+                ],
+                'accident_type' => [
+                    'required',
+                    'string',
+                    \Illuminate\Validation\Rule::in(['road_accident', 'burns', 'bleeding', 'electric_shock', 'fracture', 'drowning']),
+                ],
+                'symptoms' => [
+                    'nullable',
+                    'array',
+                ],
+                'symptoms.*' => [
+                    'string',
+                    'max:255',
+                ],
+            ]);
 
-            // Prepare the image for Gemini API (base64 encoded)
-            $imageData = $this->encodeImageForGemini($imagePath);
-
-            // Validate that the image is actually an accident/medical image
-            $isValidImage = $this->validateAccidentImage($imageData['base64'], $imageData['mime_type']);
-            
-            if (!$isValidImage) {
-                // Delete the stored image if validation fails
-                Storage::disk('public')->delete($imagePath);
-                
+            if ($validator->fails()) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'The uploaded image does not appear to be an accident or medical situation. Please upload an image showing an injury, wound, or medical condition.',
+                    'message' => 'Validation failed.',
+                    'errors' => $validator->errors(),
                 ], 422);
             }
 
-            // Call Gemini API for first-aid analysis
-            $geminiResponse = $this->callGeminiAPI(
-                $imageData['base64'],
-                $imageData['mime_type'],
-                $request->input('accident_type'),
-                $request->input('symptoms', [])
-            );
+            $firstAidData = null;
+            $imagePath = null;
 
-            // Parse and structure the response
-            $structuredResponse = $this->parseGeminiResponse($geminiResponse);
+            // Process image if provided
+            if ($request->hasFile('photo')) {
+                $imagePath = $this->storeImage($request->file('photo'));
 
-            // Generate full URL for the stored image
-            $fullImageUrl = asset('storage/' . $imagePath);
+                // Prepare the image for Gemini API (base64 encoded)
+                $imageData = $this->encodeImageForGemini($imagePath);
+
+                // Validate that the image is actually an accident/medical image
+                $isValidImage = $this->validateAccidentImage($imageData['base64'], $imageData['mime_type']);
+
+                if (!$isValidImage) {
+                    // Delete the stored image if validation fails
+                    Storage::disk('public')->delete($imagePath);
+
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'The uploaded image does not appear to be an accident or medical situation. Please upload an image showing an injury, wound, or medical condition.',
+                    ], 422);
+                }
+
+                // Call Gemini API for first-aid analysis
+                $geminiResponse = $this->callGeminiAPI(
+                    $imageData['base64'],
+                    $imageData['mime_type'],
+                    $request->input('accident_type'),
+                    $request->input('symptoms', [])
+                );
+
+                // Parse and structure the response
+                $firstAidData = $this->parseGeminiResponse($geminiResponse);
+
+                // Clean up temporary image (optional - you might want to keep it)
+                // Storage::disk('public')->delete($imagePath);
+            } else {
+                // If no image provided, return basic first aid guidance based on accident type
+                $firstAidData = $this->getBasicFirstAidGuidance($request->input('accident_type'), $request->input('symptoms', []));
+            }
 
             return response()->json([
                 'success' => true,
-                'data' => $structuredResponse,
-                'image_path' => $fullImageUrl,
+                'message' => 'First aid guidance retrieved successfully.',
+                'data' => [
+                    'first_aid_guidance' => $firstAidData,
+                    'image_path' => $imagePath ? asset('storage/' . $imagePath) : null,
+                ],
             ], 200);
         } catch (\Exception $e) {
-            Log::error('Accident API Error: ' . $e->getMessage(), [
+            Log::error('First Aid Guidance API Error: ' . $e->getMessage(), [
                 'trace' => $e->getTraceAsString(),
             ]);
 
@@ -70,6 +116,195 @@ class AccidentController extends Controller
                 'error' => config('app.debug') ? $e->getMessage() : null,
             ], 500);
         }
+    }
+
+    /**
+     * Store a new accident report (without first-aid guidance).
+     *
+     * @param StoreAccidentRequest $request
+     */
+    public function store(StoreAccidentRequest $request)
+    {
+        try {
+            DB::beginTransaction();
+
+            $user = Auth::user();
+            if (!$user) {
+                if ($request->expectsJson() || $request->is('api/*')) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Authentication required.',
+                    ], 401);
+                }
+                return redirect()->route('login');
+            }
+
+            $imagePath = null;
+            $videoPath = null;
+
+            // Store the uploaded image if provided
+            if ($request->hasFile('photo')) {
+                $imagePath = $this->storeImage($request->file('photo'));
+            }
+
+            // Store the uploaded video if provided
+            if ($request->hasFile('video')) {
+                $videoPath = $this->storeVideo($request->file('video'));
+            }
+
+            // Create the accident report
+            $accidentReport = AccidentReport::create([
+                'reporter_id' => $user->id,
+                'accident_type' => $request->input('accident_type'),
+                'description' => $request->input('description'),
+                'severity_level' => $request->input('severity_level'),
+                'accident_date_time' => $request->input('accident_date_time'),
+                'latitude' => $request->input('latitude'),
+                'longitude' => $request->input('longitude'),
+                'location_text' => $request->input('location_text'),
+                'photo_path' => $imagePath,
+                'video_path' => $videoPath,
+                'status' => 'pending',
+            ]);
+
+            // Create notification for healthcare professionals and emergency teams
+            $this->createAccidentReportNotification($accidentReport);
+
+            DB::commit();
+
+            // Generate full URLs for stored files
+            $fullImageUrl = $imagePath ? asset('storage/' . $imagePath) : null;
+            $fullVideoUrl = $videoPath ? asset('storage/' . $videoPath) : null;
+
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Accident report submitted successfully.',
+                    'data' => [
+                        'accident_report' => $accidentReport->load('reporter'),
+                        'image_path' => $fullImageUrl,
+                        'video_path' => $fullVideoUrl,
+                    ],
+                ], 201);
+            }
+
+            return redirect()->route('accidents.show', $accidentReport->id)
+                ->with('success', 'Accident report submitted successfully.');
+        } catch (\Exception $e) {
+            DB::rollBack();
+            Log::error('Accident API Error: ' . $e->getMessage(), [
+                'trace' => $e->getTraceAsString(),
+            ]);
+
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'An error occurred while processing your request.',
+                    'error' => config('app.debug') ? $e->getMessage() : null,
+                ], 500);
+            }
+
+            return back()->with('error', 'An error occurred while processing your request.')->withInput();
+        }
+    }
+
+    /**
+     * Show the form for creating a new accident report.
+     */
+    public function create(): View
+    {
+        return view('accidents.create');
+    }
+
+    /**
+     * List accident reports.
+     */
+    public function index(Request $request)
+    {
+        $user = Auth::user();
+
+        $query = AccidentReport::with(['reporter', 'clinicalReview.healthcareProfessional', 'emergencyDispatch']);
+
+        // Filter by status
+        if ($request->has('status')) {
+            $query->where('status', $request->input('status'));
+        }
+
+        // Filter by accident type
+        if ($request->has('accident_type')) {
+            $query->where('accident_type', $request->input('accident_type'));
+        }
+
+        // Filter by severity
+        if ($request->has('severity_level')) {
+            $query->where('severity_level', $request->input('severity_level'));
+        }
+
+        // Regular users can only see their own reports
+        if ($user && method_exists($user, 'hasRole') && !$user->hasRole(['admin', 'healthcare_professional', 'emergency_team'])) {
+            $query->where('reporter_id', $user->id);
+        }
+
+        $reports = $query->orderBy('created_at', 'desc')
+            ->paginate($request->input('per_page', 15));
+
+        // Return JSON for API requests, view for web requests
+        if ($request->expectsJson() || $request->is('api/*')) {
+            return response()->json([
+                'success' => true,
+                'data' => $reports,
+            ]);
+        }
+
+        return view('accidents.index', compact('reports'));
+    }
+
+    /**
+     * Show a specific accident report.
+     */
+    public function show(Request $request, $id)
+    {
+        $user = Auth::user();
+
+        $report = AccidentReport::with([
+            'reporter',
+            'clinicalReview.healthcareProfessional',
+            'emergencyDispatch.dispatcher',
+            'emergencyDispatch.assignedTeamMember',
+        ])->findOrFail($id);
+
+        // Check authorization
+        if (
+            method_exists($user, 'hasRole') && !$user->hasRole(['admin', 'healthcare_professional', 'emergency_team'])
+            && $report->reporter_id !== $user->id
+        ) {
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Unauthorized access.',
+                ], 403);
+            }
+            abort(403, 'Unauthorized access.');
+        }
+
+        // Return JSON for API requests, view for web requests
+        if ($request->expectsJson() || $request->is('api/*')) {
+            // Generate full URLs for stored files
+            $fullImageUrl = $report->photo_path ? asset('storage/' . $report->photo_path) : null;
+            $fullVideoUrl = $report->video_path ? asset('storage/' . $report->video_path) : null;
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Accident report retrieved successfully.',
+                'data' => [
+                    'accident_report' => $report,
+                    'image_url' => $report->photo_path ?? null,
+                    'video_url' => $report->video_path ?? null,
+                ],
+            ], 200);
+        }
+
+        return view('accidents.show', compact('report'));
     }
 
     /**
@@ -93,6 +328,76 @@ class AccidentController extends Controller
         $path = $file->storeAs($directory, $filename, 'public');
 
         return $path;
+    }
+
+    /**
+     * Store the uploaded video in storage/app/public/accidents.
+     *
+     * @param \Illuminate\Http\UploadedFile $file
+     * @return string
+     */
+    private function storeVideo($file): string
+    {
+        // Ensure the accidents directory exists
+        $directory = 'accidents';
+        if (!Storage::disk('public')->exists($directory)) {
+            Storage::disk('public')->makeDirectory($directory);
+        }
+
+        // Generate a unique filename
+        $filename = Str::uuid() . '.' . $file->getClientOriginalExtension();
+
+        // Store the file
+        $path = $file->storeAs($directory, $filename, 'public');
+
+        return $path;
+    }
+
+    /**
+     * Create notification when accident report is submitted.
+     */
+    private function createAccidentReportNotification(AccidentReport $accidentReport): void
+    {
+        // Notify healthcare professionals
+        $healthcareProfessionals = \App\Models\User::role('healthcare_professional')->get();
+        foreach ($healthcareProfessionals as $professional) {
+            Notification::create([
+                'user_id' => $professional->id,
+                'type' => 'accident_report_submitted',
+                'title' => 'New Accident Report',
+                'message' => "A new {$accidentReport->accident_type} accident report has been submitted.",
+                'notifiable_type' => AccidentReport::class,
+                'notifiable_id' => $accidentReport->id,
+            ]);
+        }
+
+        // Notify emergency teams if severity is high or critical
+        if (in_array($accidentReport->severity_level, ['high', 'critical'])) {
+            $emergencyTeams = \App\Models\User::role('emergency_team')->get();
+            foreach ($emergencyTeams as $team) {
+                Notification::create([
+                    'user_id' => $team->id,
+                    'type' => 'accident_report_submitted',
+                    'title' => 'Urgent: New Accident Report',
+                    'message' => "A {$accidentReport->severity_level} severity {$accidentReport->accident_type} accident has been reported.",
+                    'notifiable_type' => AccidentReport::class,
+                    'notifiable_id' => $accidentReport->id,
+                ]);
+            }
+        }
+
+        // Notify admins
+        $admins = \App\Models\User::role('admin')->get();
+        foreach ($admins as $admin) {
+            Notification::create([
+                'user_id' => $admin->id,
+                'type' => 'accident_report_submitted',
+                'title' => 'New Accident Report',
+                'message' => "A new accident report has been submitted.",
+                'notifiable_type' => AccidentReport::class,
+                'notifiable_id' => $accidentReport->id,
+            ]);
+        }
     }
 
     /**
@@ -330,8 +635,8 @@ Return true if the image shows:
             if ($response->status() === 404 && str_contains($errorMessage, 'not found')) {
                 throw new \Exception(
                     "Gemini model '{$model}' not found for API version '{$apiVersion}'. " .
-                    "Please try setting GEMINI_MODEL and GEMINI_API_VERSION in your .env. " .
-                    "Try: GEMINI_MODEL=gemini-pro-vision and GEMINI_API_VERSION=v1"
+                        "Please try setting GEMINI_MODEL and GEMINI_API_VERSION in your .env. " .
+                        "Try: GEMINI_MODEL=gemini-pro-vision and GEMINI_API_VERSION=v1"
                 );
             }
 
@@ -433,5 +738,189 @@ Be specific, clear, and prioritize safety. Provide actionable first-aid steps th
                 'recommendation' => 'Contact emergency services or visit a healthcare provider immediately.',
             ];
         }
+    }
+
+    /**
+     * Get basic first aid guidance when no image is provided.
+     *
+     * @param string $accidentType
+     * @param array $symptoms
+     * @return array
+     */
+    private function getBasicFirstAidGuidance(string $accidentType, array $symptoms): array
+    {
+        // Basic first aid guidance based on accident type
+        $guidance = [
+            'road_accident' => [
+                'severity' => 'high',
+                'first_aid_steps' => [
+                    [
+                        'step_number' => 1,
+                        'title' => 'Ensure Scene Safety',
+                        'description' => 'Make sure the area is safe before approaching. Turn off vehicle engines, turn on hazard lights, and set up warning triangles if available.',
+                        'important_notes' => 'Do not put yourself in danger',
+                    ],
+                    [
+                        'step_number' => 2,
+                        'title' => 'Call Emergency Services',
+                        'description' => 'Immediately call emergency services (911 or local emergency number). Provide clear location and situation details.',
+                        'important_notes' => 'Stay on the line until help arrives',
+                    ],
+                    [
+                        'step_number' => 3,
+                        'title' => 'Check for Responsiveness',
+                        'description' => 'Check if the person is conscious and breathing. Do not move them unless they are in immediate danger.',
+                        'important_notes' => 'Avoid moving injured person unless necessary',
+                    ],
+                ],
+                'notes' => 'Do not remove anyone from a vehicle unless there is immediate danger (fire, explosion, etc.).',
+                'recommendation' => 'Seek professional medical help immediately. Do not delay.',
+            ],
+            'burns' => [
+                'severity' => 'medium',
+                'first_aid_steps' => [
+                    [
+                        'step_number' => 1,
+                        'title' => 'Cool the Burn',
+                        'description' => 'Hold the burned area under cool (not cold) running water for at least 10 minutes or until pain subsides.',
+                        'important_notes' => 'Do not use ice or very cold water',
+                    ],
+                    [
+                        'step_number' => 2,
+                        'title' => 'Remove Constrictive Items',
+                        'description' => 'Remove jewelry or tight clothing from the burned area before it swells.',
+                        'important_notes' => 'Do not remove clothing stuck to the burn',
+                    ],
+                    [
+                        'step_number' => 3,
+                        'title' => 'Cover the Burn',
+                        'description' => 'Cover the burn with a sterile, non-adhesive bandage or clean cloth.',
+                        'important_notes' => 'Do not apply butter, oil, or ointments',
+                    ],
+                ],
+                'notes' => 'For severe burns, call emergency services immediately.',
+                'recommendation' => 'Seek medical attention for burns larger than your palm, burns on face/hands/feet, or if signs of infection appear.',
+            ],
+            'bleeding' => [
+                'severity' => 'medium',
+                'first_aid_steps' => [
+                    [
+                        'step_number' => 1,
+                        'title' => 'Apply Direct Pressure',
+                        'description' => 'Apply firm, direct pressure on the wound with a clean cloth or bandage.',
+                        'important_notes' => 'Do not remove objects embedded in the wound',
+                    ],
+                    [
+                        'step_number' => 2,
+                        'title' => 'Elevate the Injured Area',
+                        'description' => 'If possible, elevate the injured area above the level of the heart to reduce bleeding.',
+                        'important_notes' => 'Only if no fracture is suspected',
+                    ],
+                    [
+                        'step_number' => 3,
+                        'title' => 'Apply Bandage',
+                        'description' => 'Once bleeding slows, apply a sterile bandage. If blood soaks through, add another bandage on top.',
+                        'important_notes' => 'Do not remove the first bandage',
+                    ],
+                ],
+                'notes' => 'For severe bleeding, call emergency services immediately.',
+                'recommendation' => 'Seek medical help if bleeding does not stop after 10 minutes of direct pressure, or if the wound is deep or large.',
+            ],
+            'electric_shock' => [
+                'severity' => 'high',
+                'first_aid_steps' => [
+                    [
+                        'step_number' => 1,
+                        'title' => 'Turn Off Power Source',
+                        'description' => 'If safe to do so, turn off the electrical source. Do not touch the person if they are still in contact with the electrical source.',
+                        'important_notes' => 'Never touch someone who is in contact with electricity',
+                    ],
+                    [
+                        'step_number' => 2,
+                        'title' => 'Call Emergency Services',
+                        'description' => 'Call emergency services immediately. Electrical injuries can cause internal damage.',
+                        'important_notes' => 'Even if the person appears fine',
+                    ],
+                    [
+                        'step_number' => 3,
+                        'title' => 'Check for Breathing',
+                        'description' => 'Check if the person is breathing. If not, begin CPR if you are trained.',
+                        'important_notes' => 'Do not move the person unless necessary',
+                    ],
+                ],
+                'notes' => 'Electrical injuries can cause internal damage even if external injuries appear minor.',
+                'recommendation' => 'Seek immediate medical attention. All electrical injuries should be evaluated by a healthcare professional.',
+            ],
+            'fracture' => [
+                'severity' => 'high',
+                'first_aid_steps' => [
+                    [
+                        'step_number' => 1,
+                        'title' => 'Immobilize the Area',
+                        'description' => 'Keep the injured area still. Do not try to realign bones or push a protruding bone back in.',
+                        'important_notes' => 'Do not move the injured area',
+                    ],
+                    [
+                        'step_number' => 2,
+                        'title' => 'Apply Ice',
+                        'description' => 'Apply ice wrapped in a cloth to reduce swelling and pain.',
+                        'important_notes' => 'Do not apply ice directly to skin',
+                    ],
+                    [
+                        'step_number' => 3,
+                        'title' => 'Seek Medical Help',
+                        'description' => 'Call emergency services or go to the nearest hospital immediately.',
+                        'important_notes' => 'Do not attempt to set the fracture yourself',
+                    ],
+                ],
+                'notes' => 'Do not give the person anything to eat or drink in case surgery is needed.',
+                'recommendation' => 'Seek immediate medical attention. All suspected fractures require professional evaluation and treatment.',
+            ],
+            'drowning' => [
+                'severity' => 'critical',
+                'first_aid_steps' => [
+                    [
+                        'step_number' => 1,
+                        'title' => 'Remove from Water',
+                        'description' => 'Safely remove the person from the water. Be careful of your own safety.',
+                        'important_notes' => 'Do not put yourself in danger',
+                    ],
+                    [
+                        'step_number' => 2,
+                        'title' => 'Call Emergency Services',
+                        'description' => 'Call emergency services immediately.',
+                        'important_notes' => 'Time is critical',
+                    ],
+                    [
+                        'step_number' => 3,
+                        'title' => 'Check Breathing and Start CPR',
+                        'description' => 'Check if the person is breathing. If not breathing, start CPR immediately if you are trained.',
+                        'important_notes' => 'Continue CPR until help arrives or person starts breathing',
+                    ],
+                ],
+                'notes' => 'Even if the person appears to recover, they should be evaluated by medical professionals.',
+                'recommendation' => 'Seek immediate medical attention. Secondary drowning can occur hours after the incident.',
+            ],
+        ];
+
+        return $guidance[$accidentType] ?? [
+            'severity' => 'medium',
+            'first_aid_steps' => [
+                [
+                    'step_number' => 1,
+                    'title' => 'Assess the Situation',
+                    'description' => 'Evaluate the severity of the accident and ensure scene safety.',
+                    'important_notes' => 'Do not put yourself in danger',
+                ],
+                [
+                    'step_number' => 2,
+                    'title' => 'Call for Help',
+                    'description' => 'Call emergency services if needed.',
+                    'important_notes' => 'Provide clear location and situation details',
+                ],
+            ],
+            'notes' => 'Please seek professional medical help for proper assessment.',
+            'recommendation' => 'Contact emergency services or visit a healthcare provider.',
+        ];
     }
 }
