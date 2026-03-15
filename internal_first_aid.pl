@@ -209,13 +209,32 @@ has_symptom(severe_wound, pain).
 % DIAGNOSIS RULES
 % ----------------------------------------------------------------------------
 % diagnose(Symptoms, Disease) - Matches symptoms to diseases
-% A disease is diagnosed if at least 3 of its symptoms are present
+% A disease is diagnosed if at least 2 of its symptoms are present
+% The system prefers diseases with more matching symptoms
 
 diagnose(Symptoms, Disease) :-
     disease(Disease),
     findall(Symptom, has_symptom(Disease, Symptom), DiseaseSymptoms),
     count_matching_symptoms(Symptoms, DiseaseSymptoms, Count),
-    Count >= 3.
+    Count >= 2.
+
+% Better match: prefer diseases with more matching symptoms
+diagnose_best(Symptoms, Disease) :-
+    findall(
+        Count-D,
+        (
+            disease(D),
+            findall(Symptom, has_symptom(D, Symptom), DiseaseSymptoms),
+            count_matching_symptoms(Symptoms, DiseaseSymptoms, Count),
+            Count >= 2
+        ),
+        Matches
+    ),
+    Matches \= [],
+    % Sort by count descending (higher count first) and get the first (best match)
+    keysort(Matches, SortedMatches),
+    reverse(SortedMatches, DescendingMatches),
+    DescendingMatches = [_Count-Disease | _].
 
 % Helper predicate to count matching symptoms
 count_matching_symptoms([], _, 0).
@@ -386,12 +405,17 @@ is_emergency(Symptoms) :-
 get_diagnosis_and_advice(Symptoms, Disease, FirstAidList, IsEmergency) :-
     % Check for emergency first
     (is_emergency(Symptoms) -> IsEmergency = true; IsEmergency = false),
-    % Try to diagnose
-    (diagnose(Symptoms, Disease) ->
+    % Try to diagnose using best match (prefers diseases with more matching symptoms)
+    (diagnose_best(Symptoms, Disease) ->
         findall(Advice, advice(Symptoms, Disease, Advice), FirstAidList)
     ;
-        Disease = unknown,
-        FirstAidList = [seek_medical_attention, monitor_symptoms]
+        % Fallback to simple diagnose if best match fails
+        (diagnose(Symptoms, Disease) ->
+            findall(Advice, advice(Symptoms, Disease, Advice), FirstAidList)
+        ;
+            Disease = unknown,
+            FirstAidList = [seek_medical_attention, monitor_symptoms]
+        )
     ).
 
 % Fallback for unknown conditions
