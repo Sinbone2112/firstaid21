@@ -42,4 +42,8 @@ return [
         'api_base_url' => env('GEMINI_API_BASE_URL', 'https://generativelanguage.googleapis.com'),
     ],
 
+    'prolog' => [
+        'executable_path' => env('SWIPL_PATH', null),
+    ],
+
 ];
