@@ -14,7 +14,7 @@ use Spatie\Permission\Models\Role;
 use Spatie\Permission\Models\Permission;
 
 Route::get('/', function () {
-  return  redirect()->route('dashboard');
+    return view('welcome');
 });
 
 
