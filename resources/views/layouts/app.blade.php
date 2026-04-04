@@ -45,7 +45,7 @@
             <strong>
 
                 Copyright &copy; <?= date('Y') ?>
-                <a href="https://ewtf.et" class="text-decoration-none">{{ config('app.name') }}</a>.
+                <a href="#" class="text-decoration-none">{{ config('app.name') }}</a>.
             </strong>
             All rights reserved.
             <!--end::Copyright-->
