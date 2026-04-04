@@ -26,7 +26,9 @@
 
 <body class="layout-fixed sidebar-expand-lg sidebar-open bg-body-tertiary">
     <div id="app" class="app-wrapper">
+    @auth
         @include('layouts.nav')
+        @endauth
 
         @include('layouts.sidebar')
 

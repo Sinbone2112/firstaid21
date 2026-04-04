@@ -91,6 +91,15 @@
                                     </li>
                                 @endcanany
 
+                                @if(auth()->user()->can('create_accident_reports') || auth()->user()->hasRole('admin'))
+                                    <li class="nav-item">
+                                        <a href="{{ auth()->user()->hasRole('admin') ? route('admin.accidents.create') : route('accidents.create') }}"
+                                            class="nav-link {{ (Request::is('accidents/create') || Request::is('admin/accidents/create')) ? 'active' : '' }}">
+                                            <p>Report Accident</p>
+                                        </a>
+                                    </li>
+                                @endif
+
                             </ul>
                         </li>
                     @endcanany

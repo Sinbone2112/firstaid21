@@ -44,6 +44,9 @@ return [
     'google' => [
         'maps_api_key' => env('GOOGLE_MAPS_API_KEY')
     ],
+    'mapbox' => [
+        'token' => env('MAPBOX_TOKEN'),
+    ],
 
     'prolog' => [
         'executable_path' => env('SWIPL_PATH', null),

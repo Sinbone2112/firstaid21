@@ -89,6 +89,12 @@ Route::middleware('auth')->group(function () {
     })->name('incident-map.index');
 
     // Reports & Analytics (Admin only)
+    Route::middleware('role:admin')->prefix('admin')->name('admin.')->group(function () {
+        // Admin create accident report (uses existing AccidentController)
+        Route::get('/accidents/create', [AccidentController::class, 'create'])->name('accidents.create');
+        Route::post('/accidents', [AccidentController::class, 'store'])->name('accidents.store');
+    });
+
     Route::middleware('role:admin')->prefix('reports')->name('reports.')->group(function () {
         Route::get('/accident-statistics', [ReportsController::class, 'accidentStatistics'])->name('accident-statistics');
         Route::get('/response-performance', [ReportsController::class, 'responsePerformance'])->name('response-performance');
