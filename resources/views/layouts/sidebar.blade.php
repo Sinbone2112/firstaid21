@@ -19,30 +19,13 @@
                     <!-- Dashboard -->
                     @can('view_dashboard')
                         <li class="nav-item">
-                            <a href="{{ route('dashboard') }}" class="nav-link {{ Request::is('dashboard*', 'dashboard') ? 'active' : '' }}">
+                            <a href="{{ route('dashboard') }}"
+                                class="nav-link {{ Request::is('dashboard*', 'dashboard') ? 'active' : '' }}">
                                 <i class="nav-icon bi bi-speedometer"></i>
                                 <p>Dashboard</p>
                             </a>
                         </li>
                     @endcan
-
-                    <!-- Notifications -->
-                    @auth
-                        <li class="nav-item">
-                            <a href="{{ route('notifications.index') }}" class="nav-link {{ Request::is('notifications*') ? 'active' : '' }}">
-                                <i class="nav-icon fas fa-bell"></i>
-                                <p>
-                                    Notifications
-                                    @php
-                                        $unreadCount = auth()->user()->notifications()->where('read', false)->count();
-                                    @endphp
-                                    @if($unreadCount > 0)
-                                        <span class="badge badge-danger">{{ $unreadCount }}</span>
-                                    @endif
-                                </p>
-                            </a>
-                        </li>
-                    @endauth
 
 
                     <!-- ================= USER MANAGEMENT ================= -->
@@ -55,14 +38,12 @@
 
                             <ul class="nav nav-treeview">
 
-                                @can('view-any', App\Models\User::class)
-                                    <li class="nav-item">
-                                        <a href="{{ route('users.index') }}"
-                                            class="nav-link {{ Request::is('users*') ? 'active' : '' }}">
-                                            <p>Users</p>
-                                        </a>
-                                    </li>
-                                @endcan
+                                <li class="nav-item">
+                                    <a href="{{ route('users.index') }}"
+                                        class="nav-link {{ Request::is('users*') ? 'active' : '' }}">
+                                        <p>Users</p>
+                                    </a>
+                                </li>
 
                                 @can('list roles')
                                     <li class="nav-item">
@@ -110,15 +91,6 @@
                                     </li>
                                 @endcanany
 
-                                @can('create_accident_reports')
-                                    <li class="nav-item">
-                                        <a href="{{ route('accidents.create') }}"
-                                            class="nav-link {{ Request::is('accidents/create') ? 'active' : '' }}">
-                                            <p>Report Accident</p>
-                                        </a>
-                                    </li>
-                                @endcan
-
                             </ul>
                         </li>
                     @endcanany
@@ -126,7 +98,7 @@
 
 
                     <!-- ================= FIRST AID MANAGEMENT ================= -->
-                    @auth
+                    {{-- @auth
                         <li class="nav-item {{ Request::is('first-aid*') ? 'menu-open' : '' }}">
                             <a href="#" class="nav-link">
                                 <i class="nav-icon fas fa-briefcase-medical"></i>
@@ -147,7 +119,7 @@
 
                             </ul>
                         </li>
-                    @endauth
+                    @endauth --}}
 
 
 
@@ -189,7 +161,7 @@
 
 
                     <!-- ================= CLINICAL MANAGEMENT ================= -->
-                    @role(['admin', 'healthcare_professional'])
+                    {{-- @role(['admin', 'healthcare_professional'])
                         <li class="nav-item {{ Request::is('clinical-reviews*') ? 'menu-open' : '' }}">
                             <a href="#" class="nav-link">
                                 <i class="nav-icon fas fa-user-md"></i>
@@ -212,7 +184,7 @@
 
                             </ul>
                         </li>
-                    @endrole
+                    @endrole --}}
 
 
 
@@ -263,12 +235,12 @@
 
 
                     <!-- ================= SYSTEM SETTINGS ================= -->
-                    <li class="nav-item">
+                    {{-- <li class="nav-item">
                         <a href="#" class="nav-link">
                             <i class="nav-icon fas fa-cog"></i>
                             <p>System Settings</p>
                         </a>
-                    </li>
+                    </li> --}}
                 @endauth
 
             </ul>

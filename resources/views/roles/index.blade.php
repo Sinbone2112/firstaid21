@@ -9,11 +9,6 @@
                         <h1 class="h3 mb-0">Roles</h1>
                         <p class="text-muted">View and manage user roles</p>
                     </div>
-                    <div class="d-flex gap-2">
-                        <a href="{{ route('roles.assign-users') }}" class="btn btn-primary">
-                            <i class="fas fa-user-plus"></i> Assign Users to Roles
-                        </a>
-                    </div>
                 </div>
             </div>
         </div>
@@ -28,7 +23,7 @@
                                 <table class="table table-striped table-hover mb-0">
                                     <thead>
                                         <tr>
-                                            <th>ID</th>
+                                            <th>#</th>
                                             <th>Name</th>
                                             <th>Guard</th>
                                             <th>Permissions</th>
@@ -40,7 +35,7 @@
                                     <tbody>
                                         @foreach($roles as $role)
                                             <tr>
-                                                <td>#{{ $role->id }}</td>
+                                                <td>{{ $loop->iteration }}</td>
                                                 <td>
                                                     <span class="badge bg-primary">
                                                         {{ $role->name }}

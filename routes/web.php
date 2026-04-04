@@ -2,13 +2,13 @@
 
 use App\Http\Controllers\AccidentController;
 use App\Http\Controllers\ClinicalReviewController;
-use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\EmergencyDispatchController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ReportsController;
 use App\Http\Controllers\RoleController;
+use App\Http\Controllers\UserController;
 use Illuminate\Support\Facades\Route;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\Models\Permission;
@@ -33,24 +33,15 @@ Route::middleware('auth')->group(function () {
     Route::put('/notifications/mark-all-read', [NotificationController::class, 'markAllAsRead'])->name('notifications.mark-all-read');
     Route::delete('/notifications/{id}', [NotificationController::class, 'destroy'])->name('notifications.destroy');
 
-    // User Management
-    // Users (policy-based authorization)
-    Route::get('/users', function () {
-        return view('users.index');
-    })->middleware('can:view-any,App\Models\User')->name('users.index');
-
     // Roles (permission-based authorization)
     Route::middleware('permission:list roles')->group(function () {
         Route::get('/roles', function () {
             $roles = Role::with(['permissions', 'users'])->orderBy('name')->get();
             return view('roles.index', compact('roles'));
         })->name('roles.index');
-        
+
         Route::get('/roles/{role}/edit', [RoleController::class, 'edit'])->name('roles.edit');
         Route::put('/roles/{role}', [RoleController::class, 'update'])->name('roles.update');
-        
-        Route::get('/roles/assign-users', [RoleController::class, 'assignUsers'])->name('roles.assign-users');
-        Route::put('/users/{user}/roles', [RoleController::class, 'updateUserRoles'])->name('users.roles.update');
     });
 
     // Permissions (permission-based authorization)
@@ -102,7 +93,9 @@ Route::middleware('auth')->group(function () {
         Route::get('/accident-statistics', [ReportsController::class, 'accidentStatistics'])->name('accident-statistics');
         Route::get('/response-performance', [ReportsController::class, 'responsePerformance'])->name('response-performance');
         Route::get('/incident-heatmap', [ReportsController::class, 'incidentHeatmap'])->name('incident-heatmap');
+        Route::get('/incident-latest', [ReportsController::class, 'incidentLatest'])->name('incident-latest');
     });
+    Route::resource('users', UserController::class)->middleware('permission:list users');
 });
 
 require __DIR__ . '/auth.php';

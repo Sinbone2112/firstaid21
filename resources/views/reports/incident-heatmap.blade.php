@@ -21,14 +21,14 @@
                         <form method="GET" action="{{ route('reports.incident-heatmap') }}" class="row g-3">
                             <div class="col-md-4">
                                 <label for="start_date" class="form-label">Start Date</label>
-                                <input type="date" name="start_date" id="start_date" 
-                                       class="form-control" 
+                                <input type="date" name="start_date" id="start_date"
+                                       class="form-control"
                                        value="{{ $period['start_date'] }}" required>
                             </div>
                             <div class="col-md-4">
                                 <label for="end_date" class="form-label">End Date</label>
-                                <input type="date" name="end_date" id="end_date" 
-                                       class="form-control" 
+                                <input type="date" name="end_date" id="end_date"
+                                       class="form-control"
                                        value="{{ $period['end_date'] }}" required>
                             </div>
                             <div class="col-md-4">
@@ -130,19 +130,19 @@
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <!-- Heatmap Plugin -->
     <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
-    
+
     <script>
         const heatmapData = @json($heatmap_data);
-        
+
         // Initialize map centered on Jimma, Ethiopia (default location)
         const map = L.map('map').setView([7.6667, 36.8333], 12);
-        
+
         // Add OpenStreetMap tiles
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
             attribution: '© OpenStreetMap contributors',
             maxZoom: 19
         }).addTo(map);
-        
+
         // Prepare heatmap data
         if (heatmapData.length > 0) {
             const heatPoints = heatmapData.map(item => {
@@ -151,10 +151,10 @@
                 if (item.severity_level === 'critical') weight *= 3;
                 else if (item.severity_level === 'high') weight *= 2;
                 else if (item.severity_level === 'medium') weight *= 1.5;
-                
+
                 return [item.latitude, item.longitude, weight];
             });
-            
+
             // Add heatmap layer
             L.heatLayer(heatPoints, {
                 radius: 25,
@@ -166,7 +166,7 @@
                     1.0: 'red'
                 }
             }).addTo(map);
-            
+
             // Add markers for each location
             heatmapData.forEach(item => {
                 const marker = L.marker([item.latitude, item.longitude]).addTo(map);
@@ -177,9 +177,9 @@
                     Location: ${item.latitude}, ${item.longitude}
                 `);
             });
-            
+
             // Fit map to show all markers
-            const group = new L.featureGroup(heatmapData.map(item => 
+            const group = new L.featureGroup(heatmapData.map(item =>
                 L.marker([item.latitude, item.longitude])
             ));
             map.fitBounds(group.getBounds().pad(0.1));

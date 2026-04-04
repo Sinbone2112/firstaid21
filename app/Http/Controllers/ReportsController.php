@@ -220,4 +220,58 @@ class ReportsController extends Controller
 
         return view('reports.incident-heatmap', $data);
     }
+
+    /**
+     * Fallback: latest N incidents with coordinates (no date filter).
+     */
+    public function incidentLatest(Request $request)
+    {
+        $user = Auth::user();
+        
+        if (!$user->hasRole('admin')) {
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Unauthorized. Admin access required.',
+                ], 403);
+            }
+            abort(403, 'Unauthorized. Admin access required.');
+        }
+
+        $limit = (int) $request->input('limit', 200);
+        if ($limit < 1) {
+            $limit = 1;
+        } elseif ($limit > 1000) {
+            $limit = 1000;
+        }
+
+        $items = AccidentReport::whereNotNull('latitude')
+            ->whereNotNull('longitude')
+            ->orderByDesc('created_at')
+            ->limit($limit)
+            ->get(['latitude', 'longitude', 'accident_type', 'severity_level'])
+            ->map(function ($item) {
+                return [
+                    'latitude' => (float) $item->latitude,
+                    'longitude' => (float) $item->longitude,
+                    'accident_type' => $item->accident_type,
+                    'severity_level' => $item->severity_level,
+                    'count' => 1,
+                ];
+            })
+            ->toArray();
+
+        $data = [
+            'heatmap_data' => $items,
+            'period' => [
+                'start_date' => null,
+                'end_date' => null,
+            ],
+        ];
+
+        return response()->json([
+            'success' => true,
+            'data' => $data,
+        ]);
+    }
 }

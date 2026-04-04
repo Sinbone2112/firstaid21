@@ -41,6 +41,9 @@ return [
         'api_version' => env('GEMINI_API_VERSION', 'v1beta'),
         'api_base_url' => env('GEMINI_API_BASE_URL', 'https://generativelanguage.googleapis.com'),
     ],
+    'google' => [
+        'maps_api_key' => env('GOOGLE_MAPS_API_KEY')
+    ],
 
     'prolog' => [
         'executable_path' => env('SWIPL_PATH', null),
