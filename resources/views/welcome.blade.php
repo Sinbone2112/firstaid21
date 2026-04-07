@@ -136,7 +136,7 @@
       transition: all 0.2s;
       border: 1px solid #edf2f7;
     }
- 
+
      /* Mobile app mockup */
      .phone-mockup {
        width: 280px;
@@ -303,16 +303,6 @@
         </div>
         <h1 class="display-4 fw-bold mb-3" style="line-height: 1.2; letter-spacing: -0.02em;">First Aid & Accident Reporting <br>for Jimma's Health Network</h1>
         <p class="lead text-secondary mb-4">Built specifically for Jimma Health Bureau — empowering health facilities, rural clinics, and emergency responders with real-time incident logging, guided first aid, and data-driven public health insights.</p>
-        <div class="d-flex flex-wrap gap-3 align-items-center">
-           @auth
-             <a href="{{ route('dashboard') }}" class="btn btn-primary-jimma rounded-pill px-5 py-3 fs-6"><i class="fas fa-tachometer-alt me-2"></i>Go to dashboard</a>
-           @else
-             <a href="{{ route('login') }}" class="btn btn-primary-jimma rounded-pill px-5 py-3 fs-6"><i class="fas fa-sign-in-alt me-2"></i>Login</a>
-             <a href="{{ route('register') }}" class="btn btn-outline-jimma rounded-pill px-4 py-3 fs-6"><i class="fas fa-user-plus me-2"></i>Create account</a>
-           @endauth
-        </div>
-        <div class="mt-5 d-flex flex-wrap gap-4 align-items-center">
-        </div>
       </div>
       <div class="col-lg-6 order-lg-2 order-1 text-center text-lg-end">
         <div class="desktop-mockup d-inline-block ms-lg-auto">

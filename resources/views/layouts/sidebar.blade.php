@@ -154,14 +154,14 @@
                                     </li>
                                 @endcan
 
-                                @role('admin')
+                                {{-- @role('admin')
                                     <li class="nav-item">
                                         <a href="{{ route('incident-map.index') }}"
                                             class="nav-link {{ Request::is('incident-map*') ? 'active' : '' }}">
                                             <p>Incident Map</p>
                                         </a>
                                     </li>
-                                @endrole
+                                @endrole --}}
 
                             </ul>
                         </li>

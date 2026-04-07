@@ -42,7 +42,7 @@ return [
         'api_base_url' => env('GEMINI_API_BASE_URL', 'https://generativelanguage.googleapis.com'),
     ],
     'google' => [
-        'maps_api_key' => env('GOOGLE_MAPS_API_KEY')
+        'maps_api_key' => env('GOOGLE_MAPS_API_KEY'),
     ],
     'mapbox' => [
         'token' => env('MAPBOX_TOKEN'),

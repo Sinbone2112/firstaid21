@@ -17,6 +17,7 @@ Route::get('/internal-first-aid/health', [FirstAidController::class, 'healthChec
 // Authentication routes (public)
 Route::post('/register', [ApiAuthController::class, 'register']);
 Route::post('/login', [ApiAuthController::class, 'login']);
+Route::post('/auth/google', [ApiAuthController::class, 'googleAuth']);
 
 // Protected routes (require authentication)
 Route::middleware(['auth:sanctum'])->group(function () {

@@ -9,6 +9,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rules;
 use Illuminate\Validation\ValidationException;
@@ -97,6 +98,7 @@ class ApiAuthController extends Controller
             ], 401);
         }
 
+        /** @var \App\Models\User $user */
         $user = Auth::user();
         
         // Revoke all existing tokens (optional - for security)
@@ -120,6 +122,65 @@ class ApiAuthController extends Controller
                 'token_type' => 'Bearer',
             ],
         ], 200);
+    }
+
+    /**
+     * Handle Google authentication after frontend verification.
+     * Finds or creates user by email and returns an API token.
+     */
+    public function googleAuth(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'email' => ['required', 'string', 'email'],
+            'name' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Validation failed.',
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $email = Str::lower($request->string('email')->toString());
+        $name = $request->filled('name') ? $request->string('name')->toString() : Str::before($email, '@');
+
+        $user = User::where('email', $email)->first();
+        $isNewUser = false;
+
+        if (!$user) {
+            $isNewUser = true;
+            $user = User::create([
+                'name' => $name,
+                'email' => $email,
+                'email_verified_at' => now(),
+                // Random password because authentication is delegated to frontend Google auth.
+                'password' => Hash::make(Str::random(40)),
+            ]);
+
+            $user->assignRole('reporter');
+            event(new Registered($user));
+        }
+
+        /** @var \App\Models\User $user */
+        $token = $user->createToken('api-token')->plainTextToken;
+
+        return response()->json([
+            'success' => true,
+            'message' => $isNewUser ? 'Google registration successful.' : 'Google login successful.',
+            'data' => [
+                'user' => [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'roles' => $user->getRoleNames(),
+                    'permissions' => $user->getAllPermissions()->pluck('name'),
+                ],
+                'token' => $token,
+                'token_type' => 'Bearer',
+            ],
+        ], $isNewUser ? 201 : 200);
     }
 
     /**
@@ -147,6 +208,7 @@ class ApiAuthController extends Controller
      */
     public function user(Request $request): JsonResponse
     {
+        /** @var \App\Models\User $user */
         $user = $request->user();
 
         return response()->json([
