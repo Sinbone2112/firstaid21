@@ -26,6 +26,8 @@ class AccidentController extends Controller
     public function getFirstAidGuidance(Request $request): JsonResponse
     {
         try {
+            $responseLanguage = $this->resolveResponseLanguage($request);
+
             $validator = \Illuminate\Support\Facades\Validator::make($request->all(), [
                 'photo' => [
                     'nullable',
@@ -84,7 +86,8 @@ class AccidentController extends Controller
                     $imageData['base64'],
                     $imageData['mime_type'],
                     $request->input('accident_type'),
-                    $request->input('symptoms', [])
+                    $request->input('symptoms', []),
+                    $responseLanguage
                 );
 
                 // Parse and structure the response
@@ -95,6 +98,7 @@ class AccidentController extends Controller
             } else {
                 // If no image provided, return basic first aid guidance based on accident type
                 $firstAidData = $this->getBasicFirstAidGuidance($request->input('accident_type'), $request->input('symptoms', []));
+                $firstAidData = $this->translateGuidanceIfNeeded($firstAidData, $responseLanguage);
             }
 
             return response()->json([
@@ -541,7 +545,7 @@ Return true if the image shows:
      * @return array
      * @throws \Exception
      */
-    private function callGeminiAPI(string $imageBase64, string $mimeType, string $accidentType, array $symptoms): array
+    private function callGeminiAPI(string $imageBase64, string $mimeType, string $accidentType, array $symptoms, string $language): array
     {
         $apiKey = config('services.gemini.api_key');
         $baseUrl = config('services.gemini.api_base_url');
@@ -556,7 +560,7 @@ Return true if the image shows:
         $apiUrl = "{$baseUrl}/{$apiVersion}/models/{$model}:generateContent";
 
         // Construct the prompt
-        $prompt = $this->buildPrompt($accidentType, $symptoms);
+        $prompt = $this->buildPrompt($accidentType, $symptoms, $language);
 
         // Prepare the request payload (without response_mime_type as it's not supported in all API versions)
         $payload = [
@@ -653,20 +657,31 @@ Return true if the image shows:
      * @param array $symptoms
      * @return string
      */
-    private function buildPrompt(string $accidentType, array $symptoms): string
+    private function buildPrompt(string $accidentType, array $symptoms, string $language): string
     {
         $symptomsList = implode(', ', $symptoms);
+        $languageInstruction = $this->isEnglishLanguage($language) ? 'English' : $language;
+
+        $stringAndSeverityRules = $this->isEnglishLanguage($language)
+            ? 'Translate all human-readable string values to English. Keep JSON keys unchanged. The \"severity\" value must be exactly one of: low, medium, high, critical.'
+            : "Translate all human-readable string values to {$languageInstruction}. Keep JSON keys unchanged.\nThe \"severity\" value must be a very short label in {$languageInstruction} for one of four seriousness levels (equivalent of low, medium, high, critical). Do not use the English words low, medium, high, or critical unless they are normal usage in that language.";
+
+        $severityJsonSchemaLine = $this->isEnglishLanguage($language)
+            ? '    \"severity\": \"low\" | \"medium\" | \"high\" | \"critical\",'
+            : '    \"severity\": \"<brief four-level severity label in the response language>\",';
 
         return "You are a medical first-aid expert. Analyze the provided image of an accident along with the following information:
 
 Accident Type: {$accidentType}
 Symptoms: {$symptomsList}
+Response Language: {$languageInstruction}
 
 IMPORTANT: You must respond ONLY with valid JSON. Do not include any markdown code blocks, explanations, or text outside the JSON.
+{$stringAndSeverityRules}
 
 Provide a structured JSON response with this exact format:
 {
-    \"severity\": \"low\" | \"medium\" | \"high\" | \"critical\",
+{$severityJsonSchemaLine}
     \"first_aid_steps\": [
         {
             \"step_number\": 1,
@@ -680,6 +695,141 @@ Provide a structured JSON response with this exact format:
 }
 
 Be specific, clear, and prioritize safety. Provide actionable first-aid steps that can be followed immediately. Return only the JSON object, nothing else.";
+    }
+
+    /**
+     * Resolve response language from request headers.
+     */
+    private function resolveResponseLanguage(Request $request): string
+    {
+        $headerLanguage = $request->header('language')
+            ?? $request->header('X-Language')
+            ?? $request->header('Language')
+            ?? $request->header('Lang')
+            ?? $request->header('Accept-Language');
+
+        if (!$headerLanguage) {
+            return 'en';
+        }
+
+        // Accept-Language can be formatted like: "am-ET,am;q=0.9,en;q=0.8"
+        $primaryLanguage = explode(',', $headerLanguage)[0] ?? 'en';
+        $primaryLanguage = explode(';', $primaryLanguage)[0] ?? 'en';
+
+        return $this->normalizeLanguageCode(trim($primaryLanguage));
+    }
+
+    /**
+     * Normalize language code format.
+     */
+    private function normalizeLanguageCode(string $language): string
+    {
+        if ($language === '') {
+            return 'en';
+        }
+
+        return str_replace('_', '-', strtolower($language));
+    }
+
+    /**
+     * Determine whether the requested language is English.
+     */
+    private function isEnglishLanguage(string $language): bool
+    {
+        return str_starts_with($language, 'en');
+    }
+
+    /**
+     * Translate first-aid guidance when language is not English.
+     */
+    private function translateGuidanceIfNeeded(array $guidance, string $language): array
+    {
+        if ($this->isEnglishLanguage($language)) {
+            return $guidance;
+        }
+
+        $apiKey = config('services.gemini.api_key');
+        $baseUrl = config('services.gemini.api_base_url');
+        $model = config('services.gemini.model');
+        $apiVersion = config('services.gemini.api_version');
+
+        if (!$apiKey) {
+            return $guidance;
+        }
+
+        try {
+            $apiUrl = "{$baseUrl}/{$apiVersion}/models/{$model}:generateContent";
+            $guidanceJson = json_encode($guidance, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+
+            $translationPrompt = "You are a professional medical translator.
+Translate all user-facing string values in the JSON below into this language: {$language}.
+Keep all JSON keys exactly the same.
+Translate the \"severity\" value to a very short label in {$language} for the same four-level meaning (equivalent of low, medium, high, critical).
+Do not change numbers or structural fields (such as step_number).
+Return ONLY valid JSON and nothing else.
+
+JSON:
+{$guidanceJson}";
+
+            $payload = [
+                'contents' => [
+                    [
+                        'parts' => [
+                            [
+                                'text' => $translationPrompt,
+                            ],
+                        ],
+                    ],
+                ],
+                'generationConfig' => [
+                    'temperature' => 0.2,
+                    'topK' => 32,
+                    'topP' => 1,
+                    'maxOutputTokens' => 4096,
+                ],
+            ];
+
+            $response = Http::withHeaders([
+                'Content-Type' => 'application/json',
+                'x-goog-api-key' => $apiKey,
+            ])->post($apiUrl, $payload);
+
+            if (!$response->successful()) {
+                Log::warning('Guidance translation failed', [
+                    'status' => $response->status(),
+                    'body' => $response->body(),
+                    'language' => $language,
+                ]);
+                return $guidance;
+            }
+
+            $responseData = $response->json();
+            $textContent = $responseData['candidates'][0]['content']['parts'][0]['text'] ?? null;
+
+            if (!$textContent) {
+                return $guidance;
+            }
+
+            $textContent = preg_replace('/```json\s*/', '', $textContent);
+            $textContent = preg_replace('/```\s*/', '', $textContent);
+            $textContent = trim($textContent);
+
+            $translatedGuidance = json_decode($textContent, true);
+            if (json_last_error() !== JSON_ERROR_NONE || !is_array($translatedGuidance)) {
+                Log::warning('Translated guidance JSON parse failed', [
+                    'language' => $language,
+                    'json_error' => json_last_error_msg(),
+                ]);
+                return $guidance;
+            }
+
+            return $translatedGuidance;
+        } catch (\Throwable $e) {
+            Log::warning('Guidance translation exception: ' . $e->getMessage(), [
+                'language' => $language,
+            ]);
+            return $guidance;
+        }
     }
 
     /**
