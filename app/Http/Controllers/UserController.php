@@ -15,7 +15,7 @@ class UserController extends Controller
      */
     public function index()
     {
-        $users = User::with('roles')->paginate(5);
+        $users = User::with('roles')->latest()->paginate(10);
         return view('users.index', compact('users'));
     }
 
@@ -120,7 +120,6 @@ class UserController extends Controller
      */
     public function destroy(User $user)
     {
-        dd($user);
         $user->delete();
 
         return redirect()

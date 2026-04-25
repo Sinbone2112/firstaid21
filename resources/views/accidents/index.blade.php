@@ -80,7 +80,7 @@
                                 <table class="table table-striped table-hover mb-0">
                                     <thead>
                                         <tr>
-                                            <th>ID</th>
+                                            <th>#</th>
                                             <th>Type</th>
                                             <th>Severity</th>
                                             <th>Status</th>
@@ -93,7 +93,7 @@
                                     <tbody>
                                         @foreach($reports as $report)
                                             <tr>
-                                                <td>#{{ $report->id }}</td>
+                                                <td>{{ $loop->iteration }}</td>
                                                 <td>
                                                     <span class="badge bg-info">
                                                         {{ str_replace('_', ' ', ucfirst($report->accident_type)) }}
