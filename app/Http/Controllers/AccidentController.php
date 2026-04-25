@@ -81,8 +81,8 @@ class AccidentController extends Controller
                     ], 422);
                 }
 
-                // Call Gemini API for first-aid analysis
-                $geminiResponse = $this->callGeminiAPI(
+                // Call configured AI provider for first-aid analysis
+                $aiResponse = $this->callAiProvider(
                     $imageData['base64'],
                     $imageData['mime_type'],
                     $request->input('accident_type'),
@@ -91,7 +91,7 @@ class AccidentController extends Controller
                 );
 
                 // Parse and structure the response
-                $firstAidData = $this->parseGeminiResponse($geminiResponse);
+                $firstAidData = $this->parseAiResponse($aiResponse);
 
                 // Clean up temporary image (optional - you might want to keep it)
                 // Storage::disk('public')->delete($imagePath);
@@ -438,6 +438,11 @@ class AccidentController extends Controller
     private function validateAccidentImage(string $imageBase64, string $mimeType): bool
     {
         try {
+            if ($this->getModelProvider() !== 'gemini') {
+                // Current validation flow is Gemini-specific; allow non-Gemini providers.
+                return true;
+            }
+
             $apiKey = config('services.gemini.api_key');
             $baseUrl = config('services.gemini.api_base_url');
             $model = config('services.gemini.model');
@@ -651,6 +656,73 @@ Return true if the image shows:
     }
 
     /**
+     * Call the configured AI provider.
+     */
+    private function callAiProvider(string $imageBase64, string $mimeType, string $accidentType, array $symptoms, string $language): array
+    {
+        $provider = $this->getModelProvider();
+
+        if ($provider === 'external') {
+            return $this->callExternalModelProvider($imageBase64, $mimeType, $accidentType, $symptoms, $language);
+        }
+
+        return $this->callGeminiAPI($imageBase64, $mimeType, $accidentType, $symptoms, $language);
+    }
+
+    /**
+     * Resolve model provider from configuration.
+     */
+    private function getModelProvider(): string
+    {
+        $provider = strtolower((string) config('services.ai.model_provider', 'gemini'));
+
+        return in_array($provider, ['gemini', 'external'], true) ? $provider : 'gemini';
+    }
+
+    /**
+     * Call external AI provider (Ollama-style generate endpoint).
+     */
+    private function callExternalModelProvider(string $imageBase64, string $mimeType, string $accidentType, array $symptoms, string $language): array
+    {
+        $baseUrl = rtrim((string) config('services.ai.external_base_url', ''), '/');
+        $endpoint = ltrim((string) config('services.ai.external_generate_endpoint', '/api/generate'), '/');
+        $model = (string) config('services.ai.external_model', '');
+
+        if ($baseUrl === '' || $model === '') {
+            throw new \Exception('External AI provider is not fully configured. Please set EXTERNAL_AI_BASE_URL and EXTERNAL_AI_MODEL in your .env file.');
+        }
+
+        $apiUrl = "{$baseUrl}/{$endpoint}";
+        $prompt = $this->buildPrompt($accidentType, $symptoms, $language);
+
+        // Keep compatibility with Ollama-style payload used in test_ollama.php.
+        // We append image metadata in text so text-only providers still work.
+        $payload = [
+            'model' => $model,
+            'prompt' => $prompt . "\n\nAttached image metadata: mime_type={$mimeType}, base64_length=" . strlen($imageBase64),
+            'stream' => false,
+        ];
+
+        $headers = ['Content-Type' => 'application/json'];
+        $apiKey = (string) config('services.ai.external_api_key', '');
+        if ($apiKey !== '') {
+            $headers['Authorization'] = 'Bearer ' . $apiKey;
+        }
+
+        $response = Http::withHeaders($headers)->post($apiUrl, $payload);
+        if (!$response->successful()) {
+            throw new \Exception('Failed to get response from external AI provider. Status: ' . $response->status() . ' - ' . $response->body());
+        }
+
+        $responseData = $response->json();
+        if (!is_array($responseData) || !isset($responseData['response'])) {
+            throw new \Exception('Unexpected response format from external AI provider.');
+        }
+
+        return $responseData;
+    }
+
+    /**
      * Build the prompt for Gemini API.
      *
      * @param string $accidentType
@@ -833,19 +905,21 @@ JSON:
     }
 
     /**
-     * Parse and structure the Gemini API response.
+     * Parse and structure the AI provider response.
      *
-     * @param array $geminiResponse
+     * @param array $aiResponse
      * @return array
      */
-    private function parseGeminiResponse(array $geminiResponse): array
+    private function parseAiResponse(array $aiResponse): array
     {
         try {
-            // Extract the text content from Gemini response
-            $textContent = $geminiResponse['candidates'][0]['content']['parts'][0]['text'] ?? null;
+            $provider = $this->getModelProvider();
+            $textContent = $provider === 'external'
+                ? ($aiResponse['response'] ?? null)
+                : ($aiResponse['candidates'][0]['content']['parts'][0]['text'] ?? null);
 
             if (!$textContent) {
-                throw new \Exception('Invalid response format from Gemini API');
+                throw new \Exception('Invalid response format from AI provider');
             }
 
             // Remove markdown code blocks if present
@@ -868,9 +942,9 @@ JSON:
                 'recommendation' => $parsed['recommendation'] ?? 'Seek professional medical help if symptoms worsen.',
             ];
         } catch (\Exception $e) {
-            Log::error('Failed to parse Gemini response', [
+            Log::error('Failed to parse AI response', [
                 'error' => $e->getMessage(),
-                'response' => $geminiResponse,
+                'response' => $aiResponse,
             ]);
 
             // Return a safe default response

@@ -41,6 +41,13 @@ return [
         'api_version' => env('GEMINI_API_VERSION', 'v1beta'),
         'api_base_url' => env('GEMINI_API_BASE_URL', 'https://generativelanguage.googleapis.com'),
     ],
+    'ai' => [
+        'model_provider' => env('MODEL_PROVIDER', 'gemini'), // gemini | external
+        'external_base_url' => env('EXTERNAL_AI_BASE_URL'),
+        'external_generate_endpoint' => env('EXTERNAL_AI_GENERATE_ENDPOINT', '/api/generate'),
+        'external_model' => env('EXTERNAL_AI_MODEL'),
+        'external_api_key' => env('EXTERNAL_AI_API_KEY'),
+    ],
     'google' => [
         'maps_api_key' => env('GOOGLE_MAPS_API_KEY'),
     ],
