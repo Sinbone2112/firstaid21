@@ -709,7 +709,26 @@ Return true if the image shows:
             $headers['Authorization'] = 'Bearer ' . $apiKey;
         }
 
-        $response = Http::withHeaders($headers)->post($apiUrl, $payload);
+        try {
+            $response = Http::withHeaders($headers)->post($apiUrl, $payload);
+        } catch (\Throwable $e) {
+            $errorMessage = $e->getMessage();
+            $shouldRetryWithHttp = str_starts_with($apiUrl, 'https://')
+                && str_contains(strtolower($errorMessage), 'wrong version number');
+
+            if (!$shouldRetryWithHttp) {
+                throw $e;
+            }
+
+            $fallbackApiUrl = preg_replace('/^https:\/\//i', 'http://', $apiUrl) ?? $apiUrl;
+            Log::warning('External AI SSL mismatch detected; retrying with HTTP.', [
+                'original_url' => $apiUrl,
+                'fallback_url' => $fallbackApiUrl,
+            ]);
+
+            $response = Http::withHeaders($headers)->post($fallbackApiUrl, $payload);
+        }
+
         if (!$response->successful()) {
             throw new \Exception('Failed to get response from external AI provider. Status: ' . $response->status() . ' - ' . $response->body());
         }
