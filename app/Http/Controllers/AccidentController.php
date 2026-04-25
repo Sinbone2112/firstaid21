@@ -72,7 +72,6 @@ class AccidentController extends Controller
                 $isValidImage = $this->validateAccidentImage($imageData['base64'], $imageData['mime_type']);
 
                 if (!$isValidImage) {
-                    // Delete the stored image if validation fails
                     Storage::disk('public')->delete($imagePath);
 
                     return response()->json([
@@ -438,9 +437,8 @@ class AccidentController extends Controller
     private function validateAccidentImage(string $imageBase64, string $mimeType): bool
     {
         try {
-            if ($this->getModelProvider() !== 'gemini') {
-                // Current validation flow is Gemini-specific; allow non-Gemini providers.
-                return true;
+            if ($this->getModelProvider() === 'external') {
+                return $this->validateAccidentImageWithExternalProvider($imageBase64, $mimeType);
             }
 
             $apiKey = config('services.gemini.api_key');
@@ -538,6 +536,101 @@ Return true if the image shows:
             Log::warning('Image validation error: ' . $e->getMessage());
             return true;
         }
+    }
+
+    /**
+     * Validate accident image using external AI provider.
+     */
+    private function validateAccidentImageWithExternalProvider(string $imageBase64, string $mimeType): bool
+    {
+        $baseUrl = rtrim((string) config('services.ai.external_base_url', ''), '/');
+        $endpoint = ltrim((string) config('services.ai.external_generate_endpoint', '/api/generate'), '/');
+        $model = (string) config('services.ai.external_model', '');
+
+        if ($baseUrl === '' || $model === '') {
+            return false; // Fail closed for external validation
+        }
+
+        $validationPrompt = "Analyze this image and determine if it shows a medical situation, accident, injury, wound, or health-related condition that requires first aid.
+
+The image MIME type is {$mimeType}.
+Respond with ONLY a JSON object in this exact format:
+{
+    \"is_valid\": true or false,
+    \"reason\": \"brief explanation\"
+}
+
+Return false if the image shows:
+- Normal everyday scenes (landscapes, buildings, food, etc.)
+- Selfies or portraits without visible injuries
+- Text documents or screenshots
+- Animals or objects unrelated to human medical situations
+- Artwork or illustrations (unless showing medical conditions)
+
+Return true if the image shows:
+- Visible injuries, wounds, or burns
+- Medical conditions or symptoms
+- Accidents or trauma
+- Body parts with medical issues
+- Medical equipment or procedures";
+
+        $payload = [
+            'model' => $model,
+            'prompt' => $validationPrompt,
+            'images' => [$imageBase64],
+            'stream' => false,
+        ];
+
+        $headers = ['Content-Type' => 'application/json'];
+        $apiKey = (string) config('services.ai.external_api_key', '');
+        if ($apiKey !== '') {
+            $headers['Authorization'] = 'Bearer ' . $apiKey;
+        }
+
+        $apiUrl = "{$baseUrl}/{$endpoint}";
+
+        try {
+            $response = Http::withHeaders($headers)->post($apiUrl, $payload);
+        } catch (\Throwable $e) {
+            $errorMessage = $e->getMessage();
+            $shouldRetryWithHttp = str_starts_with($apiUrl, 'https://')
+                && str_contains(strtolower($errorMessage), 'wrong version number');
+
+            if (!$shouldRetryWithHttp) {
+                Log::warning('External image validation request failed', [
+                    'error' => $errorMessage,
+                ]);
+                return false; // Fail closed
+            }
+
+            $fallbackApiUrl = preg_replace('/^https:\/\//i', 'http://', $apiUrl) ?? $apiUrl;
+            $response = Http::withHeaders($headers)->post($fallbackApiUrl, $payload);
+        }
+
+        if (!$response->successful()) { 
+            Log::warning('External image validation API failed', [
+                'status' => $response->status(),
+                'body' => $response->body(),
+            ]);
+            return false; // Fail closed
+        }
+
+        $responseData = $response->json();
+        $textContent = $responseData['response'] ?? null;
+        if (!$textContent || !is_string($textContent)) {
+            return false; // Fail closed
+        }
+
+        $textContent = preg_replace('/```json\s*/', '', $textContent);
+        $textContent = preg_replace('/```\s*/', '', $textContent);
+        $textContent = trim($textContent);
+
+        $parsed = json_decode($textContent, true);
+        if (json_last_error() !== JSON_ERROR_NONE || !is_array($parsed)) {
+            return false; // Fail closed
+        }
+
+        return (bool) ($parsed['is_valid'] ?? true);
     }
 
     /**
@@ -696,10 +789,11 @@ Return true if the image shows:
         $prompt = $this->buildPrompt($accidentType, $symptoms, $language);
 
         // Keep compatibility with Ollama-style payload used in test_ollama.php.
-        // We append image metadata in text so text-only providers still work.
+        // Send image in `images` to avoid inflating prompt token count.
         $payload = [
             'model' => $model,
-            'prompt' => $prompt . "\n\nAttached image metadata: mime_type={$mimeType}, base64_length=" . strlen($imageBase64),
+            'prompt' => $prompt,
+            'images' => [$imageBase64],
             'stream' => false,
         ];
 
